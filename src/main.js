@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import './style.css';
 import { prepareOcean, animateOcean } from './ocean.js';
+import { makeBreakingSurf } from './breaking-surf.js';
 import { dressCoast, updateCoast, blocksWalker } from './coastal.js';
 
 const el = (id) => document.getElementById(id);
@@ -211,8 +212,8 @@ function updateWalker(dt) {
 
 function updateCamera(dt) {
   if (overview === 'shore' || !playing) {
-    camera.position.set(335,81,758);
-    camera.lookAt(-174,5,546);
+    camera.position.set(119,24,641);
+    camera.lookAt(-78,1,558);
     return;
   }
   if (overview) {
@@ -328,8 +329,11 @@ async function begin() {
     scene.add(world.scene);
     terrain=collider(world.scene);
     const water=prepareOcean(world.scene);
+    const surf=makeBreakingSurf(scene,sceneryHeight);
+    const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+    let surfTime=3;
     viewport.dataset.waterSurfaces=String(water.surfaces);
-    viewport.dataset.waveCrests=String(water.crests);
+    viewport.dataset.waveCrests=String(surf.sets);
     const dressing=await dressCoast(loader,scene,sceneryHeight);
     viewport.dataset.coastalProps=String(dressing.props);
     viewport.dataset.pedestrians=String(dressing.pedestrians);
@@ -349,6 +353,10 @@ async function begin() {
         for(let i=0;i<substeps;i++) updateWalker(dt/substeps);
       }
       animateOcean(dt);
+      if (!reduceMotion.matches) {
+        surfTime+=dt;
+        surf.update(surfTime);
+      }
       updateCoast(dt, now/1000, sceneryHeight);
       updateCamera(dt);
       renderer.render(scene,camera);
