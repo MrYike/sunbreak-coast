@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { createSurfEffects } from './surf-effects.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import './style.css';
@@ -35,6 +37,7 @@ let overview = false;
 let yaw = -1.62;
 let pitch = .35;
 let distance = 5.2;
+let cameraClearance = distance;
 let phase = 0;
 let pace = 0;
 let drag;
@@ -49,6 +52,10 @@ const rayStart = new THREE.Vector3();
 const groundPoint = new THREE.Vector3();
 const focus = new THREE.Vector3();
 const cameraOffset = new THREE.Vector3();
+const cameraDirection = new THREE.Vector3();
+const cameraSample = new THREE.Vector3();
+const cameraRay = new THREE.Raycaster();
+cameraRay.firstHitOnly=true;
 const shadow = new THREE.Mesh(new THREE.CircleGeometry(.38,24),
   new THREE.MeshBasicMaterial({color:0x26303a,opacity:.22,transparent:true,depthWrite:false}));
 shadow.rotation.x = -Math.PI/2;
@@ -63,11 +70,18 @@ function collider(map) {
   map.traverse((node) => {
     if (!node.isMesh || nonSolid.test(node.name)) return;
     if (/surfcrest|water|horizon/i.test(node.name)) return;
-    const data = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
-    data.applyMatrix4(node.matrixWorld);
-    for (const name of Object.keys(data.attributes)) {
-      if (name !== 'position') data.deleteAttribute(name);
+    const source=node.geometry.attributes.position;
+    const indices=node.geometry.index;
+    const count=indices?.count ?? source.count;
+    const vertices=new Float32Array(count*3);
+    const point=new THREE.Vector3();
+    for(let i=0;i<count;i++){
+      const index=indices?indices.getX(i):i;
+      point.fromBufferAttribute(source,index).applyMatrix4(node.matrixWorld);
+      point.toArray(vertices,i*3);
     }
+    const data=new THREE.BufferGeometry();
+    data.setAttribute('position',new THREE.BufferAttribute(vertices,3));
     pieces.push(data);
   });
   const geometry = mergeGeometries(pieces);
@@ -161,6 +175,7 @@ function reset() {
   yaw=-1.62;
   pitch=.35;
   distance=5.2;
+  cameraClearance=distance;
   pivot.rotation.y=Math.atan2(-Math.sin(yaw),-Math.cos(yaw));
   focus.copy(pivot.position).add(new THREE.Vector3(0,1.25,0));
 }
@@ -227,7 +242,22 @@ function updateCamera(dt) {
   focus.lerp(target,1-Math.exp(-13*dt));
   const horizontal=Math.cos(pitch)*distance;
   cameraOffset.set(Math.sin(yaw)*horizontal,Math.sin(pitch)*distance,Math.cos(yaw)*horizontal);
-  camera.position.copy(focus).add(cameraOffset);
+  cameraDirection.copy(cameraOffset).normalize();
+  cameraRay.set(focus,cameraDirection);
+  cameraRay.near=.05;
+  cameraRay.far=distance;
+  const hit=cameraRay.intersectObject(terrain,false)[0];
+  let clear=hit?Math.max(.45,hit.distance-.34):distance;
+  for(let along=.45;along<clear;along+=.19){
+    cameraSample.copy(focus).addScaledVector(cameraDirection,along);
+    if(blocksWalker(cameraSample.x,cameraSample.z,cameraSample.y-.75)){
+      clear=Math.max(.42,along-.27);
+      break;
+    }
+  }
+  cameraClearance=clear<cameraClearance?clear:THREE.MathUtils.damp(cameraClearance,clear,9,dt);
+  camera.position.copy(focus).addScaledVector(cameraDirection,cameraClearance);
+  viewport.dataset.cameraClearance=cameraClearance.toFixed(2);
   if (sampleGround(camera.position.x,camera.position.z,camera.position.y+1.5,4)) {
     camera.position.y=Math.max(camera.position.y,groundPoint.y+.34);
   }
@@ -301,6 +331,7 @@ function input() {
     el('hud').hidden=false;
     el('view-mode').hidden=false;
     el('shore-view').hidden=false;
+    el('surf-audio').hidden=false;
     setOverview(false);
   });
   el('view-mode').addEventListener('click',()=>setOverview(overview!==true));
@@ -323,7 +354,7 @@ async function begin() {
     }
     resize();
     window.addEventListener('resize',resize);
-    const loader=new GLTFLoader();
+    const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     el('map-image').src=assets.map;
     const [world,hero]=await Promise.all([loader.loadAsync(assets.island), loader.loadAsync(assets.character)]);
     scene.add(world.scene);
@@ -331,7 +362,8 @@ async function begin() {
     const water=prepareOcean(world.scene);
     const surf=makeBreakingSurf(scene,sceneryHeight);
     const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
-    let surfTime=3;
+    let surfTime=3,lastImpact=-Infinity,shoreDistance=45;
+    const surfEffects=createSurfEffects(scene,el('surf-audio'));
     viewport.dataset.waterSurfaces=String(water.surfaces);
     viewport.dataset.waveCrests=String(surf.sets);
     const dressing=await dressCoast(loader,scene,sceneryHeight);
@@ -353,10 +385,18 @@ async function begin() {
         for(let i=0;i<substeps;i++) updateWalker(dt/substeps);
       }
       animateOcean(dt);
-      if (!reduceMotion.matches) {
-        surfTime+=dt;
-        surf.update(surfTime);
+      const previousSurfTime=surfTime;
+      surfTime+=dt;
+      if (!reduceMotion.matches) surf.update(surfTime);
+      const listen=playing&&!overview ? pivot.position : {x:-78,z:558};
+      const near=surf.nearShore(listen.x,listen.z,surfTime,previousSurfTime);
+      shoreDistance=overview===true ? 385 : near.distance;
+      if(near.impact&&overview!==true&&surfTime-lastImpact>2.8){
+        lastImpact=surfTime;
+        surfEffects.impact(near,!reduceMotion.matches&&playing);
+        viewport.dataset.surfImpact=String(surfTime);
       }
+      surfEffects.update(dt,shoreDistance);
       updateCoast(dt, now/1000, sceneryHeight);
       updateCamera(dt);
       renderer.render(scene,camera);

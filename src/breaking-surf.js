@@ -158,6 +158,20 @@ export function makeBreakingSurf(scene,groundAt) {
       }
     }
   }
+  function nearShore(x,z,time,previousTime) {
+    // The nearest geographic sample is stable even when the player crosses a cove.
+    let nearest=shores[0],distanceSquared=Infinity;
+    for(let i=0;i<count;i++){
+      const shore=shores[i];
+      const d=(shore.x-x)**2+(shore.z-z)**2;
+      if(d<distanceSquared){nearest=shore;distanceSquared=d;}
+    }
+    const {x:shoreX,z:shoreZ,nx,nz,energy,phase}=nearest;
+    const offset=phase-.684;
+    const impact=waves.some((_,i)=>Math.floor(time/15.7+i/3+offset)>
+      Math.floor(previousTime/15.7+i/3+offset));
+    return {distance:Math.sqrt(distanceSquared),impact,energy,x:shoreX+nx*1.7,z:shoreZ+nz*1.7};
+  }
   update(3);
-  return {update,sets:waves.length};
+  return {update,nearShore,sets:waves.length};
 }
