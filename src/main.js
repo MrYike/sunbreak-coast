@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import './style.css';
+import { dressCoast, updateCoast, blocksWalker } from './coastal.js';
 
 const el = (id) => document.getElementById(id);
 const viewport = el('viewport');
@@ -85,6 +86,10 @@ function sampleGround(x,z,top,reach) {
   if (!hit) return false;
   groundPoint.copy(hit.point);
   return true;
+}
+
+function sceneryHeight(x,z) {
+  return sampleGround(x,z,220,225) ? groundPoint.y : null;
 }
 
 function collectLimbs(character) {
@@ -170,6 +175,7 @@ function updateWalker(dt) {
   const startX=pivot.position.x, startZ=pivot.position.z;
   function step(x,z) {
     if (!sampleGround(x,z,pivot.position.y+.43,1.56)||groundPoint.y<.40) return false;
+    if (blocksWalker(x,z,groundPoint.y)) return false;
     const rise=groundPoint.y-pivot.position.y;
     if (rise>.34 || rise<-.33) return false;
     pivot.position.copy(groundPoint);
@@ -311,6 +317,9 @@ async function begin() {
     const [world,hero]=await Promise.all([loader.loadAsync(assets.island), loader.loadAsync(assets.character)]);
     scene.add(world.scene);
     terrain=collider(world.scene);
+    const dressing=await dressCoast(loader,scene,sceneryHeight);
+    viewport.dataset.coastalProps=String(dressing.props);
+    viewport.dataset.pedestrians=String(dressing.pedestrians);
     pivot.add(hero.scene);
     animated=collectLimbs(hero.scene);
     reset();
@@ -326,6 +335,7 @@ async function begin() {
         const substeps=Math.ceil(dt/.015);
         for(let i=0;i<substeps;i++) updateWalker(dt/substeps);
       }
+      updateCoast(dt, now/1000, sceneryHeight);
       updateCamera(dt);
       renderer.render(scene,camera);
     });
