@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import './style.css';
+import { prepareOcean, animateOcean } from './ocean.js';
 import { dressCoast, updateCoast, blocksWalker } from './coastal.js';
 
 const el = (id) => document.getElementById(id);
@@ -209,7 +210,12 @@ function updateWalker(dt) {
 }
 
 function updateCamera(dt) {
-  if (overview || !playing) {
+  if (overview === 'shore' || !playing) {
+    camera.position.set(335,81,758);
+    camera.lookAt(-174,5,546);
+    return;
+  }
+  if (overview) {
     camera.position.set(-1320,900,1570);
     camera.lookAt(30,18,10);
     camera.far=13000;
@@ -231,7 +237,9 @@ function updateCamera(dt) {
 function setOverview(value) {
   overview=value;
   keys.clear();
-  el('view-mode').textContent=value ? 'Return to character' : 'Island overview';
+  el('view-mode').textContent=value===true ? 'Return to character' : 'Island overview';
+  el('shore-view').textContent=value==='shore' ? 'Return to walk' : 'Shoreline view';
+  viewport.dataset.cameraView=value==='shore' ? 'shore' : value ? 'island' : 'character';
   el('controls').hidden=value;
   el('touch').hidden=value || !matchMedia('(pointer:coarse)').matches;
 }
@@ -291,9 +299,11 @@ function input() {
     el('intro').hidden=true;
     el('hud').hidden=false;
     el('view-mode').hidden=false;
+    el('shore-view').hidden=false;
     setOverview(false);
   });
-  el('view-mode').addEventListener('click',()=>setOverview(!overview));
+  el('view-mode').addEventListener('click',()=>setOverview(overview!==true));
+  el('shore-view').addEventListener('click',()=>setOverview(overview==='shore'?false:'shore'));
 }
 
 async function begin() {
@@ -317,6 +327,9 @@ async function begin() {
     const [world,hero]=await Promise.all([loader.loadAsync(assets.island), loader.loadAsync(assets.character)]);
     scene.add(world.scene);
     terrain=collider(world.scene);
+    const water=prepareOcean(world.scene);
+    viewport.dataset.waterSurfaces=String(water.surfaces);
+    viewport.dataset.waveCrests=String(water.crests);
     const dressing=await dressCoast(loader,scene,sceneryHeight);
     viewport.dataset.coastalProps=String(dressing.props);
     viewport.dataset.pedestrians=String(dressing.pedestrians);
@@ -335,6 +348,7 @@ async function begin() {
         const substeps=Math.ceil(dt/.015);
         for(let i=0;i<substeps;i++) updateWalker(dt/substeps);
       }
+      animateOcean(dt);
       updateCoast(dt, now/1000, sceneryHeight);
       updateCamera(dt);
       renderer.render(scene,camera);
